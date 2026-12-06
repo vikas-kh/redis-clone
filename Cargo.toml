@@ -1,0 +1,10 @@
+[package]
+name = "redis-clone"
+version = "0.1.0"
+edition = "2021"
+
+# tokio: async runtime (epoll event loop underneath) — Stage 2
+# anyhow: simple error type for application code
+[dependencies]
+anyhow = "1.0.105"
+tokio = { version = "1.54.1", features = ["full"] }
