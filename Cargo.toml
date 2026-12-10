@@ -5,6 +5,8 @@ edition = "2021"
 
 # tokio: async runtime (epoll event loop underneath) — Stage 2
 # anyhow: simple error type for application code
+# bytes: efficient byte buffers (Bytes, BytesMut) — Stage 3
 [dependencies]
 anyhow = "1.0.105"
+bytes = "1.12.2"
 tokio = { version = "1.54.1", features = ["full"] }
