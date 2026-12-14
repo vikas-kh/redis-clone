@@ -881,18 +881,18 @@ redis-benchmark -p 6379 -t set,get -n 100000 -c 50         # real Redis, for com
 
 - [x] **M1** std TCP server replies `PONG`
 - [x] **M2** Concurrent clients (threads → Tokio tasks)
-- [ ] **M3** RESP `Frame` parser + encoder with unit tests; pipelining works
-- [ ] **M4** Shared `Db` with `Arc<Mutex<HashMap>>`
-- [ ] **M5** `Command` enum: `PING`/`ECHO`/`SET`/`GET`/`DEL`/`EXISTS`/`INCR`/`KEYS`
-- [ ] **M6** Expiry: `EX`/`PX`, `EXPIRE`, `TTL`, lazy + active
-- [ ] **M7** Lists
-- [ ] **M8** Hashes & Sets
-- [ ] **M9** Sorted sets (BTreeSet, then optionally a skip list)
-- [ ] **M10** AOF persistence + reload on startup
-- [ ] **M11** Pub/Sub
-- [ ] **M12** `MULTI`/`EXEC` transactions
-- [ ] **M13** Graceful shutdown + connection limits
-- [ ] **M14** RDB snapshots / replication
+- [x] **M3** RESP `Frame` parser + encoder with unit tests; pipelining works
+- [x] **M4** Shared `Db` with `Arc<Mutex<HashMap>>`
+- [x] **M5** `Command` enum: `PING`/`ECHO`/`SET`/`GET`/`DEL`/`EXISTS`/`INCR`/`KEYS`
+- [x] **M6** Expiry: `EX`/`PX`, `EXPIRE`, `TTL`, lazy + active
+- [x] **M7** Lists
+- [x] **M8** Hashes & Sets
+- [x] **M9** Sorted sets (BTreeSet, then optionally a skip list)
+- [x] **M10** AOF persistence + reload on startup
+- [x] **M11** Pub/Sub
+- [x] **M12** `MULTI`/`EXEC` transactions
+- [x] **M13** Graceful shutdown + connection limits
+- [x] **M14** RDB snapshots / replication
 
 ---
 
