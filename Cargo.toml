@@ -1,12 +1,28 @@
 [package]
 name = "redis-clone"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
+rust-version = "1.87"
+description = "A Redis-compatible in-memory data store written in Rust"
+license = "MIT"
+readme = "README.md"
 
-# tokio: async runtime (epoll event loop underneath) — Stage 2
-# anyhow: simple error type for application code
-# bytes: efficient byte buffers (Bytes, BytesMut) — Stage 3
+[lib]
+name = "redis_clone"
+path = "src/lib.rs"
+
+[[bin]]
+name = "redis-clone"
+path = "src/main.rs"
+
 [dependencies]
-anyhow = "1.0.105"
-bytes = "1.12.2"
-tokio = { version = "1.54.1", features = ["full"] }
+anyhow = "1.0.105"                                                 # simple error type for application code
+bytes = "1.12.2"                                                   # cheap, ref-counted byte buffers (Bytes, BytesMut)
+clap = { version = "4.6.10", features = ["derive"] }               # command-line flags
+tokio = { version = "1.54.1", features = ["full"] }                # async runtime (epoll underneath)
+tracing = "0.1.44"                                                 # structured logging
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

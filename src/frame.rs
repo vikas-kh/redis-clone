@@ -1,4 +1,4 @@
-//! Stage 3 — RESP (REdis Serialization Protocol).
+//! RESP (REdis Serialization Protocol) — parsing and encoding.
 //!
 //! A *frame* is one complete RESP message. Every line ends with "\r\n".
 //! The first byte says what type of frame it is:
@@ -8,6 +8,7 @@
 //!   :42\r\n                      Integer
 //!   $5\r\nhello\r\n              Bulk string (length-prefixed, may contain ANY bytes)
 //!   $-1\r\n                      Null
+//!   *-1\r\n                      Null array (e.g. BLPOP timeout, aborted EXEC)
 //!   *2\r\n$3\r\nGET\r\n$1\r\nk\r\n  Array (here: ["GET", "k"])
 //!
 //! Clients send every command as an Array of Bulk strings:
@@ -28,7 +29,68 @@ pub enum Frame {
     Integer(i64),
     Bulk(Bytes),
     Null,
+    NullArray,
     Array(Vec<Frame>),
+}
+
+impl Frame {
+    /// `+OK`
+    pub fn ok() -> Frame {
+        Frame::Simple("OK".to_string())
+    }
+
+    pub fn simple(s: impl Into<String>) -> Frame {
+        Frame::Simple(s.into())
+    }
+
+    pub fn error(msg: impl Into<String>) -> Frame {
+        Frame::Error(msg.into())
+    }
+
+    pub fn bulk(data: impl Into<Bytes>) -> Frame {
+        Frame::Bulk(data.into())
+    }
+
+    /// A bulk string from a static string, e.g. `Frame::text("message")`.
+    pub fn text(s: &'static str) -> Frame {
+        Frame::Bulk(Bytes::from_static(s.as_bytes()))
+    }
+
+    /// An array of bulk strings.
+    pub fn bulks<I: IntoIterator<Item = Bytes>>(items: I) -> Frame {
+        Frame::Array(items.into_iter().map(Frame::Bulk).collect())
+    }
+
+    /// `Some(bytes)` → bulk string, `None` → null.
+    pub fn bulk_or_null(value: Option<Bytes>) -> Frame {
+        value.map(Frame::Bulk).unwrap_or(Frame::Null)
+    }
+
+    pub fn is_error(&self) -> bool {
+        matches!(self, Frame::Error(_))
+    }
+
+    /// Encode into a fresh byte vector.
+    pub fn to_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::new();
+        self.encode(&mut out);
+        out
+    }
+}
+
+/// Encode a command (`["SET", "k", "v"]`) as a RESP array of bulk strings.
+/// Used for the append-only file and for replication.
+pub fn encode_command(argv: &[Bytes], out: &mut Vec<u8>) {
+    out.push(b'*');
+    out.extend_from_slice(argv.len().to_string().as_bytes());
+    out.extend_from_slice(b"\r\n");
+    for arg in argv {
+        out.push(b'$');
+        out.extend_from_slice(arg.len().to_string().as_bytes());
+        out.extend_from_slice(b"\r\n");
+        out.extend_from_slice(arg);
+        out.extend_from_slice(b"\r\n");
+    }
 }
 
 /// Why parsing stopped.
@@ -56,6 +118,8 @@ impl std::error::Error for ParseError {}
 const MAX_BULK_LEN: i64 = 512 * 1024 * 1024;
 /// Biggest array we accept.
 const MAX_ARRAY_LEN: i64 = 1024 * 1024;
+/// Longest inline command line (`PING\r\n` typed into nc) we accept.
+const MAX_INLINE_LEN: usize = 64 * 1024;
 /// How deep arrays may be nested. Stops "*1\r\n*1\r\n*1\r\n..." from
 /// making our recursive parser use too much stack.
 const MAX_DEPTH: usize = 32;
@@ -124,7 +188,9 @@ fn parse_frame(buf: &[u8], pos: &mut usize, depth: usize) -> Result<Frame, Parse
             }
             let data = &buf[*pos..*pos + len];
             if &buf[*pos + len..*pos + len + 2] != b"\r\n" {
-                return Err(ParseError::Invalid("bulk string not followed by \\r\\n".into()));
+                return Err(ParseError::Invalid(
+                    "bulk string not followed by \\r\\n".into(),
+                ));
             }
             *pos += len + 2;
             Ok(Frame::Bulk(Bytes::copy_from_slice(data)))
@@ -133,7 +199,7 @@ fn parse_frame(buf: &[u8], pos: &mut usize, depth: usize) -> Result<Frame, Parse
         b'*' => {
             let count = to_int(rest)?;
             if count == -1 {
-                return Ok(Frame::Null); // "null array"
+                return Ok(Frame::NullArray);
             }
             if !(0..=MAX_ARRAY_LEN).contains(&count) {
                 return Err(ParseError::Invalid(format!("invalid array length {count}")));
@@ -158,6 +224,9 @@ fn parse_frame(buf: &[u8], pos: &mut usize, depth: usize) -> Result<Frame, Parse
 fn parse_inline(buf: &[u8], pos: &mut usize) -> Result<Frame, ParseError> {
     let newline = match buf.iter().position(|&b| b == b'\n') {
         Some(i) => i,
+        None if buf.len() > MAX_INLINE_LEN => {
+            return Err(ParseError::Invalid("too big inline request".into()))
+        }
         None => return Err(ParseError::Incomplete),
     };
     let mut line = &buf[..newline];
@@ -196,7 +265,12 @@ fn to_int(bytes: &[u8]) -> Result<i64, ParseError> {
     std::str::from_utf8(bytes)
         .ok()
         .and_then(|s| s.parse::<i64>().ok())
-        .ok_or_else(|| ParseError::Invalid(format!("invalid integer {:?}", String::from_utf8_lossy(bytes))))
+        .ok_or_else(|| {
+            ParseError::Invalid(format!(
+                "invalid integer {:?}",
+                String::from_utf8_lossy(bytes)
+            ))
+        })
 }
 
 // ─────────────────────────────── ENCODING ──────────────────────────────
@@ -228,6 +302,7 @@ impl Frame {
                 out.extend_from_slice(b"\r\n");
             }
             Frame::Null => out.extend_from_slice(b"$-1\r\n"),
+            Frame::NullArray => out.extend_from_slice(b"*-1\r\n"),
             Frame::Array(items) => {
                 out.push(b'*');
                 out.extend_from_slice(items.len().to_string().as_bytes());
@@ -268,6 +343,7 @@ mod tests {
         assert_eq!(parse_all(b"$5\r\nhello\r\n"), bulk("hello"));
         assert_eq!(parse_all(b"$0\r\n\r\n"), bulk(""));
         assert_eq!(parse_all(b"$-1\r\n"), Frame::Null);
+        assert_eq!(parse_all(b"*-1\r\n"), Frame::NullArray);
     }
 
     #[test]
@@ -284,7 +360,10 @@ mod tests {
         // The value itself contains \r\n and a zero byte — the length prefix
         // tells us where it ends, so this must still work.
         let input = b"$6\r\na\r\nb\0c\r\n";
-        assert_eq!(parse_all(input), Frame::Bulk(Bytes::from_static(b"a\r\nb\0c")));
+        assert_eq!(
+            parse_all(input),
+            Frame::Bulk(Bytes::from_static(b"a\r\nb\0c"))
+        );
     }
 
     #[test]
@@ -330,7 +409,10 @@ mod tests {
         assert!(matches!(parse(b"$-5\r\n"), Err(ParseError::Invalid(_))));
         assert!(matches!(parse(b"*-2\r\n"), Err(ParseError::Invalid(_))));
         assert!(matches!(parse(b"$3\r\nabcXY"), Err(ParseError::Invalid(_))));
-        assert!(matches!(parse(b"*1\r\n?oops\r\n"), Err(ParseError::Invalid(_))));
+        assert!(matches!(
+            parse(b"*1\r\n?oops\r\n"),
+            Err(ParseError::Invalid(_))
+        ));
     }
 
     #[test]
